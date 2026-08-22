@@ -359,7 +359,13 @@ exports.releaseSeats = async (req, res) => {
     await db.query(
       `UPDATE bookings 
        SET status = 'cancelled', held_until = NULL, held_by = NULL
-       WHERE trip_id = $1 AND seat_number = ANY($2::text[]) AND status IN ('pending', 'reserved')`,
+       WHERE trip_id = $1
+         AND status IN ('pending', 'reserved', 'paid', 'confirmed', 'booked')
+         AND EXISTS (
+           SELECT 1
+           FROM unnest(string_to_array(COALESCE(seat_number, ''), ',')) AS seat_value
+           WHERE trim(seat_value) = ANY($2::text[])
+         )`,
       [scheduleId, seatIds.map(String)]
     );
 

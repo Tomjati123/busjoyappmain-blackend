@@ -12,9 +12,9 @@ exports.getProfile = async (req, res) => {
 
     const result = await db.query(
       `SELECT id,
-              COALESCE(username, name) AS username,
+              COALESCE(full_name, username) AS username,
               email,
-              COALESCE(full_name, name) AS full_name,
+              COALESCE(full_name, username) AS full_name,
               gender, address, age, picture_url, line_user_id, role
        FROM users WHERE id = $1`,
       [userId]
@@ -42,7 +42,6 @@ exports.updateProfile = async (req, res) => {
     const result = await db.query(
       `UPDATE users
        SET full_name = COALESCE($1, full_name),
-           name = COALESCE($1, name),
            email = COALESCE($2, email),
            gender = COALESCE($3, gender),
            address = COALESCE($4, address),
@@ -50,9 +49,9 @@ exports.updateProfile = async (req, res) => {
            picture_url = COALESCE($6, picture_url)
        WHERE id = $7
        RETURNING id,
-                 COALESCE(username, name) AS username,
+                 COALESCE(full_name, username) AS username,
                  email,
-                 COALESCE(full_name, name) AS full_name,
+                 COALESCE(full_name, username) AS full_name,
                  gender, address, age, picture_url, line_user_id, role`,
       [full_name, email, gender, address, age, picture_url, userId]
     );
@@ -93,14 +92,14 @@ exports.linkLine = async (req, res) => {
       `UPDATE users
        SET line_user_id = $1,
            picture_url = CASE
-             WHEN (picture_url IS NULL OR picture_url = '') AND $2 IS NOT NULL THEN $2
+             WHEN (picture_url IS NULL OR picture_url = '') AND $2::text IS NOT NULL THEN $2::text
              ELSE picture_url
            END
        WHERE id = $3
        RETURNING id,
-                 COALESCE(username, name) AS username,
+                 COALESCE(full_name, username) AS username,
                  email,
-                 COALESCE(full_name, name) AS full_name,
+                 COALESCE(full_name, username) AS full_name,
                  gender, address, age, picture_url, line_user_id, role`,
       [line_user_id, picture_url || null, userId]
     );

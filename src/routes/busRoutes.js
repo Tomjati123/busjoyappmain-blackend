@@ -29,6 +29,11 @@ router.get('/occupied-seats/:scheduleId', busController.getOccupiedSeats);
 router.post('/:id/seats/reserve', verifyToken, busController.reserveSeats);
 
 // พนักงานหรือระบบยกเลิกการกั๊กที่นั่ง
-router.post('/:id/seats/release', busController.releaseSeats);
+router.post('/:id/seats/release', verifyToken, (req, res, next) => {
+	if (req.user?.role !== 'staff' && req.user?.role !== 'admin') {
+		return res.status(403).json({ success: false, message: 'เฉพาะพนักงานเท่านั้นที่สามารถคืนที่นั่งได้' });
+	}
+	next();
+}, busController.releaseSeats);
 
 module.exports = router;
