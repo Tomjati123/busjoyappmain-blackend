@@ -12,6 +12,7 @@ const LINE_TOKEN_URL   = 'https://api.line.me/oauth2/v2.1/token';
 const LINE_PROFILE_URL = 'https://api.line.me/v2/profile';
 const LINE_REVOKE_URL  = 'https://api.line.me/oauth2/v2.1/revoke';
 const LINE_VERIFY_URL  = 'https://api.line.me/oauth2/v2.1/verify';
+const LINE_PUSH_URL    = 'https://api.line.me/v2/bot/message/push';
 
 const CLIENT_ID     = () => process.env.LINE_CLIENT_ID;
 const CLIENT_SECRET = () => process.env.LINE_CLIENT_SECRET;
@@ -174,6 +175,30 @@ function isConfigured() {
     csec !== 'your_line_channel_secret');
 }
 
+function isMessagingConfigured() {
+  return !!(process.env.LINE_CHANNEL_ACCESS_TOKEN &&
+    process.env.LINE_CHANNEL_ACCESS_TOKEN !== 'your_channel_access_token');
+}
+
+async function pushMessage(to, text) {
+  if (!isMessagingConfigured()) {
+    return { sent: false, skipped: true, reason: 'LINE_CHANNEL_ACCESS_TOKEN is not configured' };
+  }
+  const body = JSON.stringify({ to, messages: [{ type: 'text', text }] });
+  const response = await httpRequest(LINE_PUSH_URL, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${process.env.LINE_CHANNEL_ACCESS_TOKEN}`,
+      'Content-Type': 'application/json',
+      'Content-Length': Buffer.byteLength(body),
+    },
+  }, body);
+  let parsed;
+  try { parsed = JSON.parse(response); } catch (_) { parsed = {}; }
+  if (parsed.message) throw new Error(parsed.message);
+  return { sent: true };
+}
+
 module.exports = {
   getAuthUrl,
   getToken,
@@ -183,4 +208,6 @@ module.exports = {
   verifyToken,
   revokeToken,
   isConfigured,
+  isMessagingConfigured,
+  pushMessage,
 };

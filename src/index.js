@@ -7,6 +7,11 @@ require('dotenv').config();
 const authRoutes = require('./routes/authRoutes');
 const busRoutes = require('./routes/busRoutes');
 const bookingRoutes = require('./routes/bookingRoutes');
+const adminRoutes = require('./routes/adminRoutes');
+const routeRoutes = require('./routes/routeRoutes');
+const fleetBusRoutes = require('./routes/fleetBusRoutes');
+const passengerRoutes = require('./routes/passengerRoutes');
+const db = require('./config/db');
 
 // 🟢 1. นำเข้า userRoutes (สำหรับรองรับ /api/users)
 let userRoutes;
@@ -84,6 +89,10 @@ app.get('/', (req, res) => {
 app.use('/api/auth', authRoutes);
 app.use('/api/bus', busRoutes);
 app.use('/api/bookings', bookingRoutes);
+app.use('/api/admin', adminRoutes);
+app.use('/api/routes', routeRoutes);
+app.use('/api/buses', fleetBusRoutes);
+app.use('/api/passengers', passengerRoutes);
 
 // 🟢 แมป Route /api/users
 if (userRoutes) {
@@ -127,8 +136,11 @@ app.use((err, req, res, next) => {
 });
 
 const PORT = process.env.PORT || 5000;
-app.listen(PORT, () => {
+const schemaReady = db.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS phone VARCHAR(30)');
+schemaReady.catch((error) => console.error('Database schema initialization failed:', error));
+
+schemaReady.then(() => app.listen(PORT, () => {
   console.log(`=================================`);
   console.log(`🚀 Server running on http://localhost:${PORT}`);
   console.log(`=================================`);
-});
+}));

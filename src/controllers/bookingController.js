@@ -1,5 +1,6 @@
 ﻿const db = require('../config/db');
 const crypto = require('crypto');
+const lineService = require('../services/lineService');
 
 // ==========================================
 // 1. สร้างการจอง (จ่ายเงินจริง - บันทึก paid)
@@ -98,10 +99,50 @@ exports.createBooking = async (req, res) => {
 
     await db.query('COMMIT');
 
+    // ส่งตั๋วเข้า LINE ของผู้ใช้ที่ผูกบัญชีไว้โดยอัตโนมัติ
+    // การส่ง LINE ล้มเหลวจะไม่ทำให้การจองที่บันทึกสำเร็จแล้วถูกยกเลิก
+    let lineSent = false;
+    try {
+      const lineBooking = await db.query(
+        `SELECT u.line_user_id,
+                b.booking_code, b.seat_number, b.total_price,
+                s.departure_date, s.departure_time, s.arrival_time,
+                r.start_location AS origin, r.end_location AS destination
+         FROM bookings b
+         JOIN users u ON u.id = b.user_id
+         JOIN schedules s ON s.id = b.trip_id
+         JOIN routes r ON r.id = s.route_id
+         WHERE b.id = $1`,
+        [bookingRes.rows[0].id]
+      );
+
+      const ticket = lineBooking.rows[0];
+      if (ticket?.line_user_id) {
+        const lineResult = await lineService.pushMessage(
+          ticket.line_user_id,
+          [
+            '🎫 ยืนยันการจองตั๋ว Bus Joy',
+            `รหัสการจอง: ${ticket.booking_code}`,
+            `เส้นทาง: ${ticket.origin} → ${ticket.destination}`,
+            `วันที่: ${ticket.departure_date}`,
+            `เวลา: ${String(ticket.departure_time || '').slice(0, 5)} - ${String(ticket.arrival_time || '').slice(0, 5)} น.`,
+            `ที่นั่ง: ${ticket.seat_number || '-'}`,
+            `ราคา: ฿${Number(ticket.total_price || 0).toLocaleString()}`,
+            '',
+            'สามารถดูรายละเอียดและ QR ตั๋วได้ที่หน้า ตั๋วของฉัน ในระบบ Bus Joy',
+          ].join('\n')
+        );
+        lineSent = !!lineResult.sent;
+      }
+    } catch (lineError) {
+      console.error('LINE ticket notification error:', lineError.message);
+    }
+
     return res.status(201).json({ 
       success: true, 
       message: 'สร้างรายการจองสำเร็จ',
-      booking: bookingRes.rows[0]
+      booking: bookingRes.rows[0],
+      lineSent
     });
   } catch (err) {
     await db.query('ROLLBACK');
@@ -174,6 +215,7 @@ exports.getBookingByCode = async (req, res) => {
       SELECT 
         b.id,
         b.booking_code,
+        b.trip_id,
         b.seat_number,
         b.total_price,
         b.status,
@@ -184,10 +226,12 @@ exports.getBookingByCode = async (req, res) => {
         s.arrival_time,
         s.bus_type,
         r.start_location AS origin,
-        r.end_location AS destination
+        r.end_location AS destination,
+        COALESCE(u.full_name, u.username, u.email) AS passenger_name
       FROM bookings b
       JOIN schedules s ON b.trip_id = s.id
       JOIN routes r ON s.route_id = r.id
+      LEFT JOIN users u ON u.id = b.user_id
       WHERE b.booking_code = $1
       LIMIT 1
     `;
@@ -207,6 +251,43 @@ exports.getBookingByCode = async (req, res) => {
     return res.status(500).json({
       success: false,
       message: 'เกิดข้อผิดพลาดในการดึงข้อมูลการจอง',
+      error: err.message
+    });
+  }
+};
+
+// ==========================================
+// 5. พนักงานยืนยันผู้โดยสารลงรถและคืนที่นั่ง
+// ==========================================
+exports.completeBooking = async (req, res) => {
+  const { id } = req.params;
+
+  try {
+    const result = await db.query(
+      `UPDATE bookings
+       SET status = 'completed', held_until = NULL, held_by = NULL
+       WHERE id = $1 AND status IN ('paid', 'confirmed', 'reserved', 'booked')
+       RETURNING id, booking_code, trip_id, seat_number, status`,
+      [id]
+    );
+
+    if (result.rows.length === 0) {
+      return res.status(404).json({
+        success: false,
+        message: 'ไม่พบรายการจองที่ยังใช้งานอยู่ หรือรายการนี้คืนที่นั่งแล้ว'
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: 'คืนที่นั่งเรียบร้อยแล้ว',
+      booking: result.rows[0]
+    });
+  } catch (err) {
+    console.error('Error in completeBooking:', err);
+    return res.status(500).json({
+      success: false,
+      message: 'เกิดข้อผิดพลาดในการคืนที่นั่ง',
       error: err.message
     });
   }
