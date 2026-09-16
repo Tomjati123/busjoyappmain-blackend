@@ -1,7 +1,18 @@
 const express = require('express');
 const cors = require('cors');
 const path = require('path');
+const dns = require('dns');
+const net = require('net');
 require('dotenv').config();
+
+// Prefer the working IPv4 route for Neon on networks that advertise IPv6
+// without having a usable IPv6 route.
+if (dns.setDefaultResultOrder) {
+  dns.setDefaultResultOrder('ipv4first');
+}
+if (net.setDefaultAutoSelectFamily) {
+  net.setDefaultAutoSelectFamily(false);
+}
 
 // นำเข้า Routes หลัก
 const authRoutes = require('./routes/authRoutes');
@@ -136,11 +147,29 @@ app.use((err, req, res, next) => {
 });
 
 const PORT = process.env.PORT || 5000;
-const schemaReady = db.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS phone VARCHAR(30)');
-schemaReady.catch((error) => console.error('Database schema initialization failed:', error));
-
-schemaReady.then(() => app.listen(PORT, () => {
+async function startServer() {
+  app.listen(PORT, () => {
   console.log(`=================================`);
   console.log(`🚀 Server running on http://localhost:${PORT}`);
   console.log(`=================================`);
-}));
+  });
+
+  // Schema setup must not block the HTTP server. A temporary database outage
+  // should be recoverable without restarting the backend.
+  try {
+    await db.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS phone VARCHAR(30)');
+    console.log('Database schema initialization completed.');
+  } catch (error) {
+    console.error('Database schema initialization failed:', error);
+    if (error?.errors) {
+      console.error('Database connection attempts:', error.errors.map((item) => ({
+        code: item.code,
+        message: item.message,
+        address: item.address,
+        port: item.port,
+      })));
+    }
+  }
+}
+
+startServer();

@@ -199,6 +199,31 @@ async function pushMessage(to, text) {
   return { sent: true };
 }
 
+async function pushImage(to, originalContentUrl, previewImageUrl = originalContentUrl) {
+  if (!isMessagingConfigured()) {
+    return { sent: false, skipped: true, reason: 'LINE_CHANNEL_ACCESS_TOKEN is not configured' };
+  }
+  if (!/^https:\/\//i.test(originalContentUrl) || !/^https:\/\//i.test(previewImageUrl)) {
+    throw new Error('LINE image URLs must use HTTPS');
+  }
+  const body = JSON.stringify({
+    to,
+    messages: [{ type: 'image', originalContentUrl, previewImageUrl }],
+  });
+  const response = await httpRequest(LINE_PUSH_URL, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${process.env.LINE_CHANNEL_ACCESS_TOKEN}`,
+      'Content-Type': 'application/json',
+      'Content-Length': Buffer.byteLength(body),
+    },
+  }, body);
+  let parsed;
+  try { parsed = JSON.parse(response); } catch (_) { parsed = {}; }
+  if (parsed.message) throw new Error(parsed.message);
+  return { sent: true };
+}
+
 module.exports = {
   getAuthUrl,
   getToken,
@@ -210,4 +235,5 @@ module.exports = {
   isConfigured,
   isMessagingConfigured,
   pushMessage,
+  pushImage,
 };

@@ -1,0 +1,9 @@
+
+> bus-booking-backend@1.0.0 start
+> node src/index.js
+
+◇ injected env (13) from .env // tip: ◈ secrets for agents [www.dotenvx.com]
+◇ injected env (0) from .env // tip: ⌁ auth for agents [www.vestauth.com]
+=================================
+🚀 Server running on http://localhost:5000
+=================================

@@ -42,7 +42,16 @@ exports.register = async (req, res) => {
 };
 
 exports.login = async (req, res) => {
-  const { email, password } = req.body;
+  const email = req.body?.email?.trim().toLowerCase();
+  const password = req.body?.password;
+
+  if (!email || !password) {
+    return res.status(400).json({
+      success: false,
+      message: 'กรุณากรอกอีเมลและรหัสผ่าน',
+    });
+  }
+
   try {
     const { rows } = await db.query('SELECT * FROM users WHERE email = $1', [email]);
     if (rows.length === 0) return res.status(401).json({ message: 'ไม่พบผู้ใช้' });
@@ -79,6 +88,46 @@ exports.login = async (req, res) => {
       },
     });
   } catch (err) {
-    res.status(500).json({ success: false, error: err.message });
+    console.error('Login error:', err.message);
+    const databaseUnavailable = ['ECONNREFUSED', 'ETIMEDOUT', 'EHOSTUNREACH', 'ENETUNREACH'].includes(err.code)
+      || /connection terminated|timeout|connect/i.test(err.message || '');
+
+    return res.status(databaseUnavailable ? 503 : 500).json({
+      success: false,
+      message: databaseUnavailable
+        ? 'ระบบฐานข้อมูลยังไม่พร้อมใช้งาน กรุณาลองใหม่ภายหลัง'
+        : 'ไม่สามารถเข้าสู่ระบบได้ในขณะนี้',
+    });
+  }
+};
+
+exports.resetPassword = async (req, res) => {
+  const email = req.body.email?.trim().toLowerCase();
+  const newPassword = req.body.newPassword;
+  if (!email || !newPassword) {
+    return res.status(400).json({ success: false, message: 'กรุณากรอกอีเมลและรหัสผ่านใหม่' });
+  }
+  if (newPassword.length < 6) {
+    return res.status(400).json({ success: false, message: 'รหัสผ่านใหม่ต้องมีอย่างน้อย 6 ตัวอักษร' });
+  }
+  try {
+    const passwordHash = await bcrypt.hash(newPassword, 10);
+    const result = await db.query(
+      `UPDATE users SET password_hash = $1 WHERE LOWER(email) = $2 AND COALESCE(is_active, true) = true RETURNING id`,
+      [passwordHash, email]
+    );
+    if (result.rowCount === 0) {
+      return res.status(404).json({ success: false, message: 'ไม่พบอีเมลนี้ หรือบัญชีถูกปิดใช้งาน' });
+    }
+    return res.json({ success: true, message: 'เปลี่ยนรหัสผ่านสำเร็จ กรุณาเข้าสู่ระบบด้วยรหัสผ่านใหม่' });
+  } catch (err) {
+    console.error('Password reset error:', err);
+    const databaseUnavailable = ['ECONNREFUSED', 'ETIMEDOUT', 'EHOSTUNREACH', 'ENETUNREACH'].includes(err.code);
+    return res.status(databaseUnavailable ? 503 : 500).json({
+      success: false,
+      message: databaseUnavailable
+        ? 'ระบบฐานข้อมูลไม่พร้อมใช้งาน กรุณาลองใหม่ภายหลัง'
+        : 'ไม่สามารถเปลี่ยนรหัสผ่านได้ในขณะนี้',
+    });
   }
 };

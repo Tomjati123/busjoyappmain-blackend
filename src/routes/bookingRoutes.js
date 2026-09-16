@@ -8,6 +8,7 @@ router.get('/trips/:tripId/seats', bookingController.getTripSeats);
 
 // GET รายละเอียดการจองด้วย Booking Code
 router.get('/:bookingCode', bookingController.getBookingByCode);
+router.post('/:bookingCode/ticket-image', bookingController.uploadTicketImage);
 
 // POST สร้างการจองใหม่ (ชำระเงินจริง)
 router.post('/', bookingController.createBooking);

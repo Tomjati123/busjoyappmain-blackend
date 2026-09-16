@@ -1,6 +1,9 @@
 ﻿const db = require('../config/db');
 const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
 const lineService = require('../services/lineService');
+const ticketImageDir = path.join(__dirname, '..', 'uploads', 'tickets');
 
 // ==========================================
 // 1. สร้างการจอง (จ่ายเงินจริง - บันทึก paid)
@@ -253,6 +256,46 @@ exports.getBookingByCode = async (req, res) => {
       message: 'เกิดข้อผิดพลาดในการดึงข้อมูลการจอง',
       error: err.message
     });
+  }
+};
+
+// รับภาพตั๋วจากหน้าคอนเฟิร์ม แล้วส่งภาพเข้า LINE อัตโนมัติ
+exports.uploadTicketImage = async (req, res) => {
+  const { bookingCode } = req.params;
+  const dataUrl = req.body?.image;
+  if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/png;base64,')) {
+    return res.status(400).json({ success: false, message: 'รูปภาพตั๋วไม่ถูกต้อง' });
+  }
+  try {
+    const bookingResult = await db.query(
+      `SELECT b.booking_code, u.line_user_id
+       FROM bookings b JOIN users u ON u.id = b.user_id
+       WHERE b.booking_code = $1 LIMIT 1`, [bookingCode]
+    );
+    const ticket = bookingResult.rows[0];
+    if (!ticket) return res.status(404).json({ success: false, message: 'ไม่พบข้อมูลการจองนี้' });
+    fs.mkdirSync(ticketImageDir, { recursive: true });
+    const fileName = `${ticket.booking_code}.png`;
+    const filePath = path.join(ticketImageDir, fileName);
+    const sentMarkerPath = `${filePath}.line-sent`;
+    const imageUrlBase = process.env.PUBLIC_API_URL || `${req.protocol}://${req.get('host')}`;
+    const imageUrl = `${imageUrlBase.replace(/\/$/, '')}/uploads/tickets/${encodeURIComponent(fileName)}`;
+    if (!fs.existsSync(filePath)) {
+      const imageBuffer = Buffer.from(dataUrl.slice('data:image/png;base64,'.length), 'base64');
+      if (imageBuffer.length > 5 * 1024 * 1024) return res.status(413).json({ success: false, message: 'ไฟล์ภาพตั๋วมีขนาดใหญ่เกินไป' });
+      fs.writeFileSync(filePath, imageBuffer);
+    }
+    if (fs.existsSync(sentMarkerPath)) return res.status(200).json({ success: true, imageUrl, lineSent: false, alreadyUploaded: true });
+    let lineSent = false;
+    if (ticket.line_user_id) {
+      const result = await lineService.pushImage(ticket.line_user_id, imageUrl, imageUrl);
+      lineSent = !!result.sent;
+      if (lineSent) fs.writeFileSync(sentMarkerPath, new Date().toISOString());
+    }
+    return res.status(201).json({ success: true, imageUrl, lineSent });
+  } catch (error) {
+    console.error('Ticket image upload error:', error.message);
+    return res.status(500).json({ success: false, message: 'ไม่สามารถส่งภาพตั๋วเข้า LINE ได้' });
   }
 };
 
