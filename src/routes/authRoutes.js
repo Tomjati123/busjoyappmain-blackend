@@ -6,6 +6,7 @@ const lineAuthController = require('../controllers/lineAuthController');
 // ─── Email/Password Auth ──────────────────────────────────
 router.post('/register', authController.register);
 router.post('/login', authController.login);
+router.post('/request-password-reset', authController.requestPasswordReset);
 router.post('/reset-password', authController.resetPassword);
 
 // ─── LINE OAuth2 Login v2.1 ───────────────────────────────

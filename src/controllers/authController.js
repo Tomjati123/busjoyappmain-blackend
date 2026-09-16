@@ -1,6 +1,10 @@
 const db = require('../config/db');
 const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
+const crypto = require('crypto');
+const { sendPasswordResetEmail } = require('../services/email');
+
+const clientUrl = () => process.env.CLIENT_URL || 'http://localhost:5173';
 
 exports.register = async (req, res) => {
   const { fullName, email, password, phone, gender, address, age } = req.body;
@@ -101,24 +105,71 @@ exports.login = async (req, res) => {
   }
 };
 
+exports.requestPasswordReset = async (req, res) => {
+  const email = req.body?.email?.trim().toLowerCase();
+  const genericResponse = { success: true, message: 'หากอีเมลนี้มีบัญชีอยู่ ระบบได้ส่งลิงก์เปลี่ยนรหัสผ่านให้แล้ว' };
+  if (!email) return res.status(200).json(genericResponse);
+
+  try {
+    const result = await db.query(
+      `SELECT id, email FROM users WHERE LOWER(email) = $1 AND COALESCE(is_active, true) = true LIMIT 1`,
+      [email]
+    );
+    if (result.rows.length === 0) return res.status(200).json(genericResponse);
+
+    const rawToken = crypto.randomBytes(32).toString('hex');
+    const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
+    await db.query('DELETE FROM password_reset_tokens WHERE user_id = $1 OR expires_at < NOW()', [result.rows[0].id]);
+    await db.query(
+      `INSERT INTO password_reset_tokens (user_id, token_hash, expires_at)
+       VALUES ($1, $2, NOW() + INTERVAL '15 minutes')`,
+      [result.rows[0].id, tokenHash]
+    );
+    try {
+      await sendPasswordResetEmail({ to: result.rows[0].email, resetUrl: `${clientUrl()}/forgot-password?token=${rawToken}` });
+    } catch (emailError) {
+      await db.query('DELETE FROM password_reset_tokens WHERE token_hash = $1', [tokenHash]);
+      throw emailError;
+    }
+    return res.status(200).json(genericResponse);
+  } catch (err) {
+    console.error('Password reset request error:', err);
+    return res.status(err.code === 'SMTP_NOT_CONFIGURED' ? 503 : 500).json({
+      success: false,
+      message: err.code === 'SMTP_NOT_CONFIGURED'
+        ? 'ระบบยังไม่ได้ตั้งค่าการส่งอีเมล กรุณาติดต่อผู้ดูแลระบบ'
+        : 'ไม่สามารถส่งอีเมลได้ในขณะนี้ กรุณาลองใหม่ภายหลัง',
+    });
+  }
+};
+
 exports.resetPassword = async (req, res) => {
-  const email = req.body.email?.trim().toLowerCase();
-  const newPassword = req.body.newPassword;
-  if (!email || !newPassword) {
-    return res.status(400).json({ success: false, message: 'กรุณากรอกอีเมลและรหัสผ่านใหม่' });
+  const token = req.body?.token;
+  const newPassword = req.body?.newPassword;
+  if (!token || !newPassword) {
+    return res.status(400).json({ success: false, message: 'ลิงก์เปลี่ยนรหัสผ่านไม่ถูกต้อง' });
   }
   if (newPassword.length < 6) {
     return res.status(400).json({ success: false, message: 'รหัสผ่านใหม่ต้องมีอย่างน้อย 6 ตัวอักษร' });
   }
   try {
+    const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+    const tokenResult = await db.query(
+      `SELECT user_id FROM password_reset_tokens WHERE token_hash = $1 AND expires_at > NOW() LIMIT 1`,
+      [tokenHash]
+    );
+    if (tokenResult.rows.length === 0) {
+      return res.status(400).json({ success: false, message: 'ลิงก์หมดอายุหรือไม่ถูกต้อง กรุณาขอลิงก์ใหม่' });
+    }
     const passwordHash = await bcrypt.hash(newPassword, 10);
     const result = await db.query(
-      `UPDATE users SET password_hash = $1 WHERE LOWER(email) = $2 AND COALESCE(is_active, true) = true RETURNING id`,
-      [passwordHash, email]
+      `UPDATE users SET password_hash = $1 WHERE id = $2 AND COALESCE(is_active, true) = true RETURNING id`,
+      [passwordHash, tokenResult.rows[0].user_id]
     );
     if (result.rowCount === 0) {
-      return res.status(404).json({ success: false, message: 'ไม่พบอีเมลนี้ หรือบัญชีถูกปิดใช้งาน' });
+      return res.status(400).json({ success: false, message: 'ไม่สามารถเปลี่ยนรหัสผ่านของบัญชีนี้ได้' });
     }
+    await db.query('DELETE FROM password_reset_tokens WHERE token_hash = $1', [tokenHash]);
     return res.json({ success: true, message: 'เปลี่ยนรหัสผ่านสำเร็จ กรุณาเข้าสู่ระบบด้วยรหัสผ่านใหม่' });
   } catch (err) {
     console.error('Password reset error:', err);

@@ -158,6 +158,15 @@ async function startServer() {
   // should be recoverable without restarting the backend.
   try {
     await db.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS phone VARCHAR(30)');
+    await db.query(`
+      CREATE TABLE IF NOT EXISTS password_reset_tokens (
+        id SERIAL PRIMARY KEY,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        token_hash CHAR(64) NOT NULL UNIQUE,
+        expires_at TIMESTAMP NOT NULL,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
     console.log('Database schema initialization completed.');
   } catch (error) {
     console.error('Database schema initialization failed:', error);
